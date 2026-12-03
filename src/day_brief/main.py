@@ -16,7 +16,7 @@ def main():
     if stories:
         for index, story in enumerate(stories, 1):
             url = story.get("url", "No external URL")
-            print(f"Story {index}: {story['title']}\n   Url: {url}")
+            print(f"Story {index}: {story.get('title')}\n   Url: {url}")
     else:
         print("Top stories are currently unavailable.")
 
@@ -27,7 +27,7 @@ def get_weather():
     params = {
         "latitude" : 12.82,
         "longitude" : 80.04,
-        "daily" : ["temperature_2m_mean", "precipitation_probability_mean","rain_sum",],
+        "daily" : ["temperature_2m_mean", "precipitation_probability_mean",],
         "forecast_days" : 1,
         "timezone" : "auto"
     }
@@ -48,26 +48,32 @@ def fetch_top_stories():
         top_ids_response.raise_for_status()
         top_ids = top_ids_response.json()
 
-        for item_id in top_ids:
+    except requests.exceptions.RequestException as err:
+        print(f"Hacker News request failed: {err}")
+        return None 
+
+    
+    for item_id in top_ids[:50]:
+        try:
             item_url = f"https://hacker-news.firebaseio.com/v0/item/{item_id}.json"
             item_response = requests.get(item_url, timeout=15)
             item_response.raise_for_status()
             item = item_response.json()
 
-            if ( item
-                and item.get("type") == "story"
-                and not item.get("deleted")
-                and not item.get("dead")):
-                stories.append(item)
+        except requests.exceptions.RequestException as err:
+            print(f"Hacker News request failed: {err}")
+            continue
 
-            if len(stories) == 5:
-                break
+        if ( item
+            and item.get("type") == "story"
+            and not item.get("deleted")
+            and not item.get("dead")):
+            stories.append(item)
 
-        return stories
-    
-    except requests.exceptions.RequestException as err:
-        print(f"Hacker News request failed: {err}")
-        return None 
+        if len(stories) == 5:
+            break
+
+    return stories
     
 if __name__ == "__main__":
     main()
