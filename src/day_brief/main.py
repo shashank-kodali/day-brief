@@ -1,24 +1,36 @@
 import requests
+import time
 
 def main():
+    # start_time = time.perf_counter()
     weather_brief = get_weather()
     if weather_brief:
         daily = weather_brief["daily"]
         temp = daily["temperature_2m_mean"][0]
         rain = daily["precipitation_probability_mean"][0]
-        print(f"Potheri: {temp}°C with a {rain}% chance of rain")
+        print(f"\nPotheri: {temp}°C with a {rain}% chance of rain")
     else:
         print("Weather data is currently unavailable.")
 
     print("\n----Todays top stories----")
 
-    stories = fetch_top_stories()
+    stories = get_top_stories()
     if stories:
         for index, story in enumerate(stories, 1):
             url = story.get("url", "No external URL")
-            print(f"Story {index}: {story.get('title')}\n   Url: {url}")
+            print(f"\nStory {index}: {story.get('title')}\n   Url: {url}")
     else:
         print("Top stories are currently unavailable.")
+
+    exchange_rate = get_exchange_rate()
+    if (exchange_rate):
+        print(f"\nToday's exchange rate 1 USD = {exchange_rate} INR")
+    else:
+            print("Exchange data is currently unavailable.")
+
+    # end_time = time.perf_counter()
+    # time_taken = end_time - start_time
+    # print(f"Original Program time: {time_taken} s") # 4.920567699999992 s
 
         
 
@@ -41,7 +53,7 @@ def get_weather():
         return None 
 
 
-def fetch_top_stories():
+def get_top_stories():
     stories = []
     try:
         top_ids_response = requests.get("https://hacker-news.firebaseio.com/v0/topstories.json", timeout=10)
@@ -74,6 +86,26 @@ def fetch_top_stories():
             break
 
     return stories
+
+
+def get_exchange_rate():
+    frankfurter_url = "https://api.frankfurter.dev/v2/rates"
+    params = {
+        "base" : "USD",
+        "quotes" : "INR"
+    }
+
+    try:
+        exchange_response = requests.get(frankfurter_url, params=params, timeout=10)
+        exchange_response.raise_for_status()
+        exchange_rate_details  = exchange_response.json()
+        if(exchange_rate_details):
+            return exchange_rate_details[0].get("rate")
+        return None
+
+    except requests.exceptions.RequestException as err:
+        print(f"Exchange API request failed: {err}")
+        return None
     
 if __name__ == "__main__":
     main()
