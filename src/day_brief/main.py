@@ -8,9 +8,10 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 
 class DailyWeather(BaseModel):
-    time: list[str]
-    temp_mean: list[float | None] = Field(alias="temperature_2m_mean")
-    precipitation: list[float | None] = Field(alias="precipitation_probability_max")
+    temp_mean: list[float] = Field(alias="temperature_2m_mean", min_length=1)
+    rain_chance: list[float] = Field(
+        alias="precipitation_probability_max", min_length=1
+    )
 
 
 class OpenMeteoResponse(BaseModel):
@@ -18,6 +19,9 @@ class OpenMeteoResponse(BaseModel):
     longitude: float
     daily: DailyWeather
 
+class Weather(BaseModel):
+    temp_mean: float
+    rain_chance: float
 
 TopStoriesAdapter = TypeAdapter(list[int])
 
@@ -46,7 +50,7 @@ def main():
     weather_brief = get_weather()
     if weather_brief:
         print(
-            f"\nPotheri: {weather_brief.daily.temp_mean[0]}°C with a {weather_brief.daily.precipitation[0]}% chance of rain"
+            f"\nPotheri: {weather_brief.temp_mean}°C with a {weather_brief.rain_chance}% chance of rain"
         )
     else:
         print("Weather data is currently unavailable.")
@@ -88,8 +92,11 @@ def get_weather() -> OpenMeteoResponse | None:
             url="https://api.open-meteo.com/v1/forecast", params=params, timeout=10
         )
         weather_response.raise_for_status()
-        return OpenMeteoResponse.model_validate_json(weather_response.content)
-
+        weather_data = OpenMeteoResponse.model_validate_json(weather_response.content)
+        return Weather(
+            temp_mean=weather_data.daily.temp_mean[0],
+            rain_chance=weather_data.daily.rain_chance[0],
+        )
     except requests.exceptions.RequestException as e:
         print(f"Weather request failed: {e}")
 
