@@ -1,10 +1,13 @@
 import datetime
+import time
+from collections.abc import Callable
+from random import uniform
 from typing import Literal
 
 import requests
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-# import time
+RETRYABLE_STATUS_CODES = [408, 429, 500, 502, 503, 504]
 
 
 class DailyWeather(BaseModel):
@@ -19,9 +22,11 @@ class OpenMeteoResponse(BaseModel):
     longitude: float
     daily: DailyWeather
 
+
 class Weather(BaseModel):
     temp_mean: float
     rain_chance: float
+
 
 TopStoriesAdapter = TypeAdapter(list[int])
 
@@ -76,7 +81,27 @@ def main():
     # print(f"Original Program time: {time_taken} s") # 4.920567699999992 s
 
 
-def get_weather() -> OpenMeteoResponse | None:
+def retry_request(
+    request_to_retry: Callable, maximum_attempts: int = 3
+) -> requests.Response | None:
+    for attempt in range(maximum_attempts):
+        is_last_attempt = attempt == maximum_attempts - 1
+        try:
+            response = request_to_retry()
+            response.raise_for_status()
+            return response
+        except requests.HTTPError as err:
+            if err.status_code not in RETRYABLE_STATUS_CODES or is_last_attempt:
+                raise
+            else:
+                time.sleep(2 ** (attempt + 1) + uniform(0, 1))
+        except requests.exceptions.Timeout, requests.exceptions.ConnectionError:
+            if is_last_attempt:
+                raise
+            time.sleep(2 ** (attempt + 1) + uniform(0, 1))
+
+
+def get_weather() -> Weather | None:
     params = {
         "latitude": 12.82,
         "longitude": 80.04,
