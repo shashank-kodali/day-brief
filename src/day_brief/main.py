@@ -1,3 +1,4 @@
+import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -9,7 +10,17 @@ import requests
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 RETRYABLE_STATUS_CODES = (408, 429, 500, 502, 503, 504)
-MAX_RETRY_AFTER = 180
+MAX_RETRY_AFTER = 60.0
+MAX_BACKOFF = 30.0
+BASE_DELAY = 0.5
+
+logging.basicConfig(
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+    level=logging.INFO,
+    handlers=[logging.FileHandler("day_brief.log", encoding="utf-8")],
+)
+logger = logging.getLogger(__name__)
 
 
 class DailyWeather(BaseModel):
@@ -93,6 +104,7 @@ def retry_request(
             response.raise_for_status()
             return response
         except requests.HTTPError as err:
+            status = err.response.status_code if err.response is not None else "Unknown"
             if (
                 err.response is None
                 or err.response.status_code not in RETRYABLE_STATUS_CODES
@@ -103,60 +115,88 @@ def retry_request(
                 retry_after = err.response.headers.get("Retry-After")
                 wait_time = back_off_time(attempt, retry_after)
                 if wait_time > MAX_RETRY_AFTER:
-                    print(f"Servered requested too long of a wait: {wait_time}s")
+                    logger.error(
+                        "Server requested too long of a wait (%.1fs > %.1fs); Aborting",
+                        wait_time,
+                        MAX_RETRY_AFTER,
+                    )
                     raise
+                logger.warning(
+                    "HTTP %s in attempt %d/%d; retrying after %.2fs",
+                    status,
+                    attempt + 1,
+                    maximum_attempts,
+                    wait_time,
+                )
                 time.sleep(wait_time)
-        except requests.exceptions.Timeout, requests.exceptions.ConnectionError:
+        except (
+            requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError,
+        ) as err:
             if is_last_attempt:
                 raise
-            time.sleep(back_off_time(attempt))
+            wait_time = back_off_time(attempt)
+
+            logger.warning(
+                "%s in attempt %d/%d; retrying after %.2fs",
+                type(err).__name__,
+                attempt + 1,
+                maximum_attempts,
+                wait_time,
+            )
+            time.sleep(wait_time)
+
+    raise RuntimeError("retry_request exited loop unexpectedly")
 
 
 def back_off_time(attempt: int, retry_after: str | None = None) -> float:
     if retry_after is not None:
-        if retry_after.strip().isdigit():
-            return float(retry_after.strip())
+        cleaned = retry_after.strip()
+        if cleaned.isdigit():
+            return float(cleaned) + uniform(0, 1.0)
 
         try:
-            retry_after = parsedate_to_datetime(retry_after)
-            if retry_after.tzinfo is None:
-                retry_after = retry_after.replace(tzinfo=UTC)
+            retry_dt = parsedate_to_datetime(retry_after)
+            if retry_dt.tzinfo is None:
+                retry_dt = retry_dt.replace(tzinfo=UTC)
 
-            now = datetime.now(UTC)
-            delay = (retry_after - now).total_seconds()
-            return max(0.0, delay)
+            delay = (retry_dt - datetime.now(UTC)).total_seconds()
+            return max(0.0, delay) + uniform(0, 1.0)
         except TypeError, ValueError:
             pass
-    return 2 ** (attempt) + uniform(0, 2**attempt)
+
+    safe_attempt = max(0, attempt)
+    ceiling = min(MAX_BACKOFF, BASE_DELAY * (2**safe_attempt))
+    return uniform(0, ceiling)
 
 
 def get_weather() -> Weather | None:
     params = {
         "latitude": 12.82,
         "longitude": 80.04,
-        "daily": [
-            "temperature_2m_mean",
-            "precipitation_probability_max",
-        ],
+        "daily": "temperature_2m_mean,precipitation_probability_max",
         "forecast_days": 1,
         "timezone": "auto",
     }
     try:
+        logger.info("Fetching weather forecast from Open-Meteo")
         weather_response = retry_request(
             lambda: requests.get(
                 url="https://api.open-meteo.com/v1/forecast", params=params, timeout=10
             )
         )
         weather_data = OpenMeteoResponse.model_validate_json(weather_response.content)
+        logger.info("Weather forecast fetched successfully")
+
         return Weather(
             temp_mean=weather_data.daily.temp_mean[0],
             rain_chance=weather_data.daily.rain_chance[0],
         )
     except requests.exceptions.RequestException as e:
-        print(f"Weather request failed: {e}")
+        logger.error("Weather request failed: %s", e)
 
     except ValidationError as e:
-        print(f"Weather data validation failed: {e}")
+        logger.error("Weather data validation failed: %s", e)
 
     return None
 
@@ -164,6 +204,7 @@ def get_weather() -> Weather | None:
 def get_top_stories() -> list[HackerNewsItem] | None:
     stories: list[HackerNewsItem] = []
     try:
+        logger.info("Fetching top 5 stories HackerNews")
         ids_response = retry_request(
             lambda: requests.get(
                 "https://hacker-news.firebaseio.com/v0/topstories.json", timeout=10
@@ -172,11 +213,11 @@ def get_top_stories() -> list[HackerNewsItem] | None:
         ids = TopStoriesAdapter.validate_json(ids_response.content)
 
     except requests.exceptions.RequestException as err:
-        print(f"Hacker News request failed: {err}")
+        logger.error("Hacker News request failed: %s", err)
         return None
 
     except ValidationError as err:
-        print(f"Hacker News top stories validation failed: {err}")
+        logger.error("Hacker News top stories validation failed: %s", err)
         return None
 
     for item_id in ids[:50]:
@@ -187,7 +228,7 @@ def get_top_stories() -> list[HackerNewsItem] | None:
             item = HackerNewsItem.model_validate_json(item_response.content)
 
         except (requests.exceptions.RequestException, ValidationError) as err:
-            print(f"Skipping item {item_id} due to: {err}")
+            logger.info("Skipping item %d due to: %s", item_id, err)
             continue
 
         if item.type == "story" and not item.deleted and not item.dead:
@@ -195,7 +236,7 @@ def get_top_stories() -> list[HackerNewsItem] | None:
 
         if len(stories) == 5:
             break
-
+    logger.info("Top stories fetched successfully")
     return stories
 
 
@@ -204,20 +245,22 @@ def get_exchange_rate() -> float | None:
     params = {"base": "USD", "quotes": "INR"}
 
     try:
+        logger.info("Fetching exchange rate from Frank Furter")
         exchange_response = retry_request(
             lambda: requests.get(frankfurter_url, params=params, timeout=10)
         )
         exchange_rate_details = RatesAdapter.validate_json(exchange_response.content)
         if exchange_rate_details:
+            logger.info("Exchange rate fetched successfully")
             return exchange_rate_details[0].rate
         return None
 
     except requests.exceptions.RequestException as err:
-        print(f"Exchange API request failed: {err}")
+        logger.error("Exchange API request failed: %s", err)
         return None
 
     except ValidationError as err:
-        print(f"Exchange rate validation failed: {err}")
+        logger.error("Exchange rate validation failed: %s", err)
         return None
 
 

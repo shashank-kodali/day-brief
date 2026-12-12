@@ -8,3 +8,7 @@ wheels/
 
 # Virtual environments
 .venv
+
+#logs and cache
+*.log
+brief_cache.json
