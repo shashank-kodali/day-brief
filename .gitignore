@@ -11,4 +11,5 @@ wheels/
 
 #logs and cache
 *.log
+.cache
 brief_cache.json

@@ -1,8 +1,10 @@
+import json
 import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from random import uniform
 from typing import Literal
 
@@ -13,6 +15,10 @@ RETRYABLE_STATUS_CODES = (408, 429, 500, 502, 503, 504)
 MAX_RETRY_AFTER = 60.0
 MAX_BACKOFF = 30.0
 BASE_DELAY = 0.5
+
+cache_file = Path(__file__).resolve().parents[2] / ".cache" / "brief_cache.json"
+cache_file.parent.mkdir(parents=True, exist_ok=True)
+# cache_file.write_text("{}",encoding="'utf-8")
 
 logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
@@ -92,6 +98,24 @@ def main():
     # end_time = time.perf_counter()
     # time_taken = end_time - start_time
     # print(f"Original Program time: {time_taken} s") # 4.920567699999992 s
+
+
+def save_cache(source: str, payload: dict | list) -> None:
+    cache: dict = {}
+    if cache_file.exists():
+        try:
+            loaded = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cache = loaded
+        except (json.JSONDecodeError, OSError) as err:
+            logger.warning("Error while loading saved cache: %s", err)
+
+    cache[source] = {"cached_at": time.time(), "payload": payload}
+    cache_file.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+
+
+def load_cache():
+    pass
 
 
 def retry_request(
