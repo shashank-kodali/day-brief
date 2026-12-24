@@ -7,7 +7,7 @@ A lightweight Python CLI utility that aggregates a daily weather forecast, top H
 ## Features
 
 * **Multi-Source Aggregation:**
-  * **Weather:** Mean temperature and precipitation probability via the [Open-Meteo API](https://open-meteo.com/).
+  * **Weather:** Mean temperature, maximum hourly precipitation probability, and expected daily rainfall in millimetres (rain plus showers) via the [Open-Meteo API](https://open-meteo.com/).
   * **Tech News:** Top 5 active stories (filtering out dead, deleted, and non-story items) via the [Hacker News Firebase API](https://github.com/HackerNews/API) using persistent `requests.Session` connection pooling.
   * **Currency:** Live USD → INR exchange rate via the [Frankfurter API](https://frankfurter.dev/).
 * **Resilient HTTP Retries:**

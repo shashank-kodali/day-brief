@@ -37,6 +37,8 @@ class DailyWeather(BaseModel):
     rain_chance: list[float] = Field(
         alias="precipitation_probability_max", min_length=1
     )
+    rain_sum: list[float] = Field(min_length=1)
+    showers_sum: list[float] = Field(min_length=1)
 
 
 class OpenMeteoResponse(BaseModel):
@@ -48,6 +50,7 @@ class OpenMeteoResponse(BaseModel):
 class Weather(BaseModel):
     temp_mean: float
     rain_chance: float
+    rainfall_mm: float | None = Field(default=None, ge=0)
 
 
 TopStoriesAdapter = TypeAdapter(list[int])
@@ -75,8 +78,15 @@ RatesAdapter = TypeAdapter(list[ExchangeRate])
 def main() -> None:
     weather_brief, weather_cached_at = get_weather()
     if weather_brief:
+        rainfall = (
+            f"{weather_brief.rainfall_mm:g} mm"
+            if weather_brief.rainfall_mm is not None
+            else "unavailable"
+        )
         print(
-            f"\nPotheri: {weather_brief.temp_mean}°C with a {weather_brief.rain_chance}% chance of rain"
+            f"\nPotheri: {weather_brief.temp_mean}°C"
+            f" | Rain chance: {weather_brief.rain_chance:g}%"
+            f" | Expected rainfall: {rainfall}"
         )
         if weather_cached_at:
             print(f"  (Cached from {weather_cached_at})")
@@ -239,7 +249,7 @@ def get_weather() -> tuple[Weather | None, str | None]:
     params = {
         "latitude": 12.82,
         "longitude": 80.04,
-        "daily": "temperature_2m_mean,precipitation_probability_max",
+        "daily": "temperature_2m_mean,precipitation_probability_max,rain_sum,showers_sum",
         "forecast_days": 1,
         "timezone": "auto",
     }
@@ -251,9 +261,11 @@ def get_weather() -> tuple[Weather | None, str | None]:
             )
         )
         weather_data = OpenMeteoResponse.model_validate_json(weather_response.content)
+        daily = weather_data.daily
         result = Weather(
-            temp_mean=weather_data.daily.temp_mean[0],
-            rain_chance=weather_data.daily.rain_chance[0],
+            temp_mean=daily.temp_mean[0],
+            rain_chance=daily.rain_chance[0],
+            rainfall_mm=daily.rain_sum[0] + daily.showers_sum[0],
         )
         save_cache("weather", result.model_dump())
         logger.info("Weather forecast fetched and cached successfully")
